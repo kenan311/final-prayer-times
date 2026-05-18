@@ -5,8 +5,10 @@ import {
   getDemoPrayerTimes,
   normalizePrayerTimes,
 } from "../utils/prayerUtils";
+import { fallbackPrayerTimes1840May2026 } from "../data/fallbackPrayerTimes1840May2026";
 
 export const DEFAULT_MOSQUE_ID = "1840";
+export const REAL_MAY_2026_FALLBACK_SOURCE = "my-mosq-1840-may-2026";
 
 export const demoMosque = {
   id: DEFAULT_MOSQUE_ID,
@@ -24,6 +26,14 @@ let mosqueCache = null;
 const markFallback = (value) => {
   Object.defineProperty(value, "__fromFallback", {
     value: true,
+    enumerable: false,
+  });
+  return value;
+};
+
+const markFallbackSource = (value, source) => {
+  Object.defineProperty(value, "__fallbackSource", {
+    value: source,
     enumerable: false,
   });
   return value;
@@ -206,6 +216,28 @@ const findTodayRecord = (calendar, date) => {
 
 const getFallbackPrayerTimes = () => markFallback(getDemoPrayerTimes());
 
+const getRealMay2026FallbackPrayerTimes = (mosqueId, date) => {
+  if (String(mosqueId) !== DEFAULT_MOSQUE_ID) return null;
+
+  const dateKey = new Intl.DateTimeFormat("sv-SE").format(date);
+  const record = fallbackPrayerTimes1840May2026.find((item) => item.date === dateKey);
+  const prayerTimes = normalizePrayerTimes(record);
+
+  if (!prayerTimes) return null;
+
+  const enriched = {
+    ...prayerTimes,
+    date: record.date,
+    hijri: record.hijri,
+    day: record.day,
+  };
+
+  return markFallbackSource(markFallback(enriched), REAL_MAY_2026_FALLBACK_SOURCE);
+};
+
+const getBestFallbackPrayerTimes = (mosqueId, date) =>
+  getRealMay2026FallbackPrayerTimes(mosqueId, date) || getFallbackPrayerTimes();
+
 export async function getMosqueInfo(mosqueId = DEFAULT_MOSQUE_ID) {
   try {
     const mosqueRef = doc(db, "mosques", String(mosqueId));
@@ -265,9 +297,9 @@ export async function getTodayPrayerTimes(mosqueId = DEFAULT_MOSQUE_ID, date = n
 
   if (!yearlyCalendar?.data) {
     console.warn(
-      `[MyMosq] Nuk u gjeten oraret per xhamine ${mosqueId}. Showing demo fallback times.`
+      `[MyMosq] Nuk u gjeten oraret per xhamine ${mosqueId}. Showing fallback times.`
     );
-    return getFallbackPrayerTimes();
+    return getBestFallbackPrayerTimes(mosqueId, date);
   }
 
   const todayRecord = findTodayRecord(yearlyCalendar.data, date);
@@ -281,7 +313,7 @@ export async function getTodayPrayerTimes(mosqueId = DEFAULT_MOSQUE_ID, date = n
       path: yearlyCalendar.path,
       sample: todayRecord,
     });
-    return getFallbackPrayerTimes();
+    return getBestFallbackPrayerTimes(mosqueId, date);
   }
 
   return prayerTimes;
